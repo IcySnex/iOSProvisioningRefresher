@@ -12,3 +12,6 @@ run/
 
 # OS
 .DS_Store
+
+# IntelliJ Platform Gradle plugin local cache
+.intellijPlatform/
