@@ -1,0 +1,34 @@
+<!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
+<idea-plugin>
+    <id>com.iosprovisioningrefresher</id>
+    <name>iOS Provisioning Refresher</name>
+    <vendor>Kevin</vendor>
+    <description><![CDATA[
+        <p>
+            Keeps free Apple ID (Personal Team) provisioning profiles alive automatically,
+            so deploying to a physical iOS device from Rider never fails with
+            <code>Could not find any available provisioning profiles</code> again.
+        </p>
+        <p>
+            Before every Run/Debug launch the plugin checks the development provisioning profile
+            for the app's bundle identifier. When the profile is missing, expired, about to expire
+            (within 24 hours by default), or does not include the connected device, it re-signs it
+            through a generated skeleton Xcode project with
+            <code>xcodebuild -allowProvisioningUpdates</code> &mdash; exactly what Xcode's
+            automatic signing does, but headless. If the profile is still fine, the launch
+            proceeds immediately with no overhead.
+        </p>
+        <p>
+            No custom UI: results are reported through standard IDE notifications, and the full
+            <code>xcodebuild</code> log is kept on disk (linked from the notification).
+        </p>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <stepsBeforeRunProvider implementation="com.iosprovisioningrefresher.ProvisioningRefreshBeforeRunTaskProvider"/>
+        <postStartupActivity implementation="com.iosprovisioningrefresher.BeforeRunTaskInjector"/>
+        <notificationGroup id="iOS Provisioning Refresher" displayType="BALLOON" isLogByDefault="true"/>
+    </extensions>
+</idea-plugin>

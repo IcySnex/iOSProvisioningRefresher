@@ -1,0 +1,169 @@
+package com.iosprovisioningrefresher
+
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.project.Project
+import java.nio.file.Path
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+
+sealed interface RefreshResult {
+    val bundleId: String
+
+    /** A valid profile exists and nothing had to be done. */
+    data class Ok(override val bundleId: String, val profile: MobileProvisionProfile) : RefreshResult
+
+    /** A fresh profile was issued via the skeleton Xcode project. */
+    data class Refreshed(override val bundleId: String, val profile: MobileProvisionProfile) : RefreshResult
+
+    /**
+     * The profile could not be refreshed. [stillValidUntil] is set when a usable profile
+     * exists anyway (the launch can continue); null when the deployment would fail.
+     */
+    data class Failed(
+        override val bundleId: String,
+        val reason: RefreshReason,
+        val message: String,
+        val logFile: Path?,
+        val stillValidUntil: Instant?,
+    ) : RefreshResult
+}
+
+/**
+ * Decides whether profiles need re-signing and performs the refresh through the
+ * generated skeleton Xcode project. Holds small per-project caches so the common
+ * "profile is fine" path costs a few milliseconds and no subprocesses.
+ */
+@Service(Service.Level.PROJECT)
+class ProvisioningRefresherService(private val project: Project) {
+
+    private val store = ProvisioningProfileStore()
+    private val targetsCache = java.util.concurrent.ConcurrentHashMap<String, CachedTargets>()
+    private val failureCooldowns = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private data class CachedTargets(val targets: List<IosAppTarget>, val cachedAt: Long)
+
+    /** Cheap, cached existence check used to decide whether the before-launch task applies. */
+    fun hasIosTarget(): Boolean {
+        val baseDir = project.basePath?.let { Path.of(it) } ?: return false
+        return targets(baseDir, RefresherOverrides.load(baseDir)).isNotEmpty()
+    }
+
+    fun ensureFreshProfiles(progress: (String) -> Unit = {}): List<RefreshResult> {
+        val baseDir = project.basePath?.let { Path.of(it) } ?: return emptyList()
+        val overrides = RefresherOverrides.load(baseDir)
+        return targets(baseDir, overrides).map { ensureFresh(it, overrides, progress) }
+    }
+
+    private fun ensureFresh(
+        target: IosAppTarget,
+        overrides: RefresherOverrides,
+        progress: (String) -> Unit,
+    ): RefreshResult {
+        val bundleId = target.bundleId
+        val now = Instant.now()
+        val profile = store.bestProfileFor(bundleId, now)
+
+        // Fast path: expiry and existence only (file reads, no subprocesses).
+        var reason = ProvisioningPolicy.needsRefresh(profile, now, overrides.threshold, connectedDeviceUdids = null)
+        if (reason == null && profile != null) {
+            // Slower path: check connected devices (cached briefly) against the profile.
+            val devices = DeviceEnumerator.connectedDeviceUdids()
+            reason = ProvisioningPolicy.needsRefresh(profile, now, overrides.threshold, devices)
+        }
+
+        if (reason == null && profile != null) {
+            log.info("Provisioning profile for $bundleId is valid until ${profile.expirationDate} (UUID ${profile.uuid})")
+            return RefreshResult.Ok(bundleId, profile)
+        }
+        val refreshReason = reason ?: return RefreshResult.Ok(bundleId, profile!!)
+
+        // Do not hammer Apple's services when a refresh attempt just failed.
+        val lastFailure = failureCooldowns[bundleId]
+        if (lastFailure != null && System.currentTimeMillis() - lastFailure < FAILURE_COOLDOWN_MS) {
+            return RefreshResult.Failed(
+                bundleId, refreshReason, "A refresh attempt failed moments ago; skipping retry for now.",
+                logFile = null, stillValidUntil = profile?.expirationDate,
+            )
+        }
+
+        log.info("Refreshing provisioning profile for $bundleId (reason: $refreshReason)")
+        progress("Refreshing iOS provisioning profile for $bundleId\u2026")
+
+        return try {
+            val supportDir = supportDir()
+            val skeletonDir = SkeletonProject.ensure(supportDir)
+            val logFile = supportDir.resolve("logs")
+                .resolve("xcodebuild-$bundleId-${LOG_TIMESTAMP.format(now)}.log")
+            val team = overrides.developmentTeam
+                ?: store.profilesFor(bundleId).firstOrNull()?.teamIdentifier
+
+            val result = SkeletonProject.build(
+                skeletonDir = skeletonDir,
+                bundleId = bundleId,
+                developmentTeam = team,
+                xcodeProjectPath = overrides.xcodeProjectPath,
+                logFile = logFile,
+            )
+
+            if (result.exitCode != 0) {
+                failureCooldowns[bundleId] = System.currentTimeMillis()
+                val tail = result.output.lines().takeLast(12).joinToString("\n")
+                RefreshResult.Failed(
+                    bundleId, refreshReason, "xcodebuild failed (exit ${result.exitCode}):\n$tail",
+                    logFile, profile?.expirationDate,
+                )
+            } else {
+                store.moveExpiredAside(bundleId)
+                val fresh = store.bestProfileFor(bundleId)
+                if (fresh == null) {
+                    failureCooldowns[bundleId] = System.currentTimeMillis()
+                    RefreshResult.Failed(
+                        bundleId, refreshReason, "xcodebuild succeeded but no valid profile was found.",
+                        logFile, profile?.expirationDate,
+                    )
+                } else {
+                    failureCooldowns.remove(bundleId)
+                    log.info("Issued fresh profile for $bundleId: UUID ${fresh.uuid}, expires ${fresh.expirationDate}")
+                    RefreshResult.Refreshed(bundleId, fresh)
+                }
+            }
+        } catch (e: ProcessCanceledException) {
+            throw e
+        } catch (t: Throwable) {
+            failureCooldowns[bundleId] = System.currentTimeMillis()
+            log.warn("Provisioning refresh failed for $bundleId", t)
+            RefreshResult.Failed(
+                bundleId, refreshReason, t.message ?: t.javaClass.simpleName,
+                logFile = null, stillValidUntil = profile?.expirationDate,
+            )
+        }
+    }
+
+    private fun targets(baseDir: Path, overrides: RefresherOverrides): List<IosAppTarget> {
+        val cacheKey = baseDir.toString()
+        val now = System.currentTimeMillis()
+        targetsCache[cacheKey]?.let { cached ->
+            if (now - cached.cachedAt < TARGETS_CACHE_MS) return cached.targets
+        }
+        val targets = IosAppTargetScanner.scan(baseDir, overrides.bundleId)
+        targetsCache[cacheKey] = CachedTargets(targets, now)
+        return targets
+    }
+
+    private fun supportDir(): Path =
+        Path.of(System.getProperty("user.home"), "Library", "Application Support", SUPPORT_DIR_NAME)
+
+    companion object {
+        const val SUPPORT_DIR_NAME = "iOSProvisioningRefresher"
+        const val FAILURE_COOLDOWN_MS = 5 * 60 * 1000L
+        const val TARGETS_CACHE_MS = 60 * 1000L
+
+        private val LOG_TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+        private val log = logger<ProvisioningRefresherService>()
+
+        fun getInstance(project: Project): ProvisioningRefresherService = project.service()
+    }
+}
