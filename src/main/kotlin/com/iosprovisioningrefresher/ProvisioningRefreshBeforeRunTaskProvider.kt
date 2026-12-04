@@ -7,6 +7,8 @@ import com.intellij.notification.Notification
 import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
+import com.jetbrains.rider.run.configurations.multiPlatform.ios.ApplePlatformType
+import com.jetbrains.rider.run.configurations.multiPlatform.ios.IOSConfiguration
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
@@ -65,6 +67,17 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
         val project = configuration.project
         if (!SystemInfo.isMac || project.isDisposed) return true
 
+        // Mac Catalyst / macOS runs share the iOS run configuration type but need no
+        // iOS development profile.
+        val iosConfiguration = configuration as? IOSConfiguration
+        if (iosConfiguration != null && iosConfiguration.parameters.applePlatformType != ApplePlatformType.IOS) {
+            return true
+        }
+
+        // Nothing to do when Rider's device selector points at a simulator.
+        val selectedDevice = RiderDeviceSelection.detect(project)
+        if (selectedDevice?.isSimulator == true) return true
+
         val progress: (String) -> Unit = { text ->
             ProgressManager.getInstance().progressIndicator?.let { it.text = text }
         }
@@ -72,7 +85,10 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
         val results = try {
             ApplicationManager.getApplication()
                 .executeOnPooledThread(
-                    Callable { ProvisioningRefresherService.getInstance(project).ensureFreshProfiles(progress) }
+                    Callable {
+                        ProvisioningRefresherService.getInstance(project)
+                            .ensureFreshProfiles(progress, selectedDevice?.udid)
+                    }
                 )
                 .get(7, TimeUnit.MINUTES)
         } catch (e: ProcessCanceledException) {
@@ -99,6 +115,10 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
         var allowLaunch = true
         for (result in results) {
             when (result) {
+                is RefreshResult.Skipped -> log.info(
+                    "Skipped provisioning refresh for ${result.bundleId}: ${result.detail}"
+                )
+
                 is RefreshResult.Ok -> log.info(
                     "Provisioning profile for ${result.bundleId} is valid until ${result.profile.expirationDate}"
                 )

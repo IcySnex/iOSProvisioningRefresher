@@ -83,15 +83,28 @@ developmentTeam=ABCDE12345
 xcodeProjectPath=/path/to/YourSkeleton.xcodeproj
 ```
 
-## Notes & limits of free accounts
+## Notes & rules
 
+- **Simulator runs do nothing.** When Rider's device selector points at a simulator,
+  the plugin returns immediately - no file scans, no processes.
+- **Only the selected physical device is relevant.** When the toolbar selector points at
+  a real iPhone/iPad, only that device is checked against the profile and, if needed,
+  registered. Paired Apple TVs, Watches, other phones and simulators are ignored - they
+  can never appear in an iOS app's provisioning profile and never consume device slots.
+- **No physical device connected?** Nothing is refreshed (there is nothing to deploy to;
+  the check runs again on the next device launch).
+- **Refresh only when required:** profile missing, expired, expiring within 24 hours, or
+  the selected device is not covered. Otherwise the fast path costs a few milliseconds of
+  file reads and zero subprocesses.
 - Free accounts allow **3 installed apps** and **10 App ID registrations per rolling
-  7 days**. With this plugin you refresh roughly once a week per app — well within limits.
+  7 days**. With this plugin you refresh roughly once a week per app - well within limits.
 - Xcode must be installed and signed in to your Apple ID at least once
   (`xcodebuild -allowProvisioningUpdates` reuses Xcode's account session).
 - If you ever move to a **paid** Apple Developer Program membership, profiles last a year
   and this plugin simply stays out of the way (checks pass, nothing is ever refreshed).
 - The plugin is macOS-only; on other platforms it disables itself.
+- Rider's device-selection API is internal to the IDE; if it ever changes, the plugin
+  falls back to enumerating connected devices via `xcrun devicectl` and keeps working.
 - If you remove the task from the "Before launch" list it will be re-attached when the
   project is reopened. To keep it out of the way permanently, *disable* (uncheck) it
   instead of removing it.
@@ -112,6 +125,7 @@ Architecture (all in `src/main/kotlin/com/iosprovisioningrefresher/`):
 | `ProvisioningRefreshBeforeRunTaskProvider` | Before-launch hook, reporting, launch cancel/continue decisions |
 | `ProvisioningRefreshBeforeRunTask` | The task (enabled by default so the platform auto-attaches it) |
 | `BeforeRunTaskInjector` | Attaches the task to run configurations that predate the plugin |
+| `RiderDeviceSelection` | Reads the toolbar-selected device (simulator vs physical, UDID) with graceful fallback |
 | `ProvisioningRefresherService` | Orchestration, caches, failure cooldowns |
 | `ProvisioningPolicy` | Pure decision logic: when is a re-sign needed? |
 | `MobileProvisionProfile` | Parses `.mobileprovision` blobs (no subprocess) |

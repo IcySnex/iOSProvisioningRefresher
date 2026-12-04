@@ -12,6 +12,9 @@ import java.time.format.DateTimeFormatter
 sealed interface RefreshResult {
     val bundleId: String
 
+    /** No work was needed or possible (e.g. no physical device connected); nothing to report. */
+    data class Skipped(override val bundleId: String, val detail: String) : RefreshResult
+
     /** A valid profile exists and nothing had to be done. */
     data class Ok(override val bundleId: String, val profile: MobileProvisionProfile) : RefreshResult
 
@@ -58,29 +61,42 @@ class ProvisioningRefresherService(private val project: Project) {
         return targets(baseDir, RefresherOverrides.load(baseDir)).isNotEmpty()
     }
 
-    fun ensureFreshProfiles(progress: (String) -> Unit = {}): List<RefreshResult> {
+    /**
+     * @param preferredDeviceUdid the device selected in Rider's device selector, when known.
+     *        Only this device is checked/registered then; unrelated paired devices (Apple
+     *        Watch, Apple TV, other phones) are ignored and never consume device slots.
+     */
+    fun ensureFreshProfiles(
+        progress: (String) -> Unit = {},
+        preferredDeviceUdid: String? = null,
+    ): List<RefreshResult> {
         val baseDir = project.basePath?.let { Path.of(it) } ?: return emptyList()
         val overrides = RefresherOverrides.load(baseDir)
-        return targets(baseDir, overrides).map { ensureFresh(it, overrides, progress) }
+        return targets(baseDir, overrides).map { ensureFresh(it, overrides, preferredDeviceUdid, progress) }
     }
 
     private fun ensureFresh(
         target: IosAppTarget,
         overrides: RefresherOverrides,
+        preferredDeviceUdid: String?,
         progress: (String) -> Unit,
     ): RefreshResult {
         val bundleId = target.bundleId
+
+        // Only the selected device matters when Rider tells us about it; otherwise fall
+        // back to currently reachable physical devices. No connected device -> no profile
+        // work at all (simulator runs, plugged-out machines).
+        val devices: List<String>? = preferredDeviceUdid?.let { listOf(it) }
+            ?: DeviceEnumerator.connectedDeviceUdids()
+        if (devices != null && devices.isEmpty()) {
+            return RefreshResult.Skipped(bundleId, "no physical iOS device connected")
+        }
+
         val now = Instant.now()
         val profile = store.bestProfileFor(bundleId, now)
 
-        // Fast path: expiry and existence only (file reads, no subprocesses).
-        var reason = ProvisioningPolicy.needsRefresh(profile, now, overrides.threshold, connectedDeviceUdids = null)
-        if (reason == null && profile != null) {
-            // Slower path: check connected devices (cached briefly) against the profile.
-            val devices = DeviceEnumerator.connectedDeviceUdids()
-            reason = ProvisioningPolicy.needsRefresh(profile, now, overrides.threshold, devices)
-        }
-
+        // Fast path: expiry, existence, and selected-device coverage - file reads only.
+        val reason = ProvisioningPolicy.needsRefresh(profile, now, overrides.threshold, devices)
         if (reason == null && profile != null) {
             log.info("Provisioning profile for $bundleId is valid until ${profile.expirationDate} (UUID ${profile.uuid})")
             return RefreshResult.Ok(bundleId, profile)
@@ -114,9 +130,8 @@ class ProvisioningRefresherService(private val project: Project) {
                 ?: SigningTeamFinder.developmentTeamId()
 
             // Xcode registers devices only when they are a concrete build destination.
-            val connected = DeviceEnumerator.connectedDeviceUdids().orEmpty()
             val destinationDevice = ProvisioningPolicy.destinationDevice(
-                connected, profile?.provisionedDevices
+                devices.orEmpty(), profile?.provisionedDevices
             )
 
             val result = SkeletonProject.build(
@@ -149,7 +164,7 @@ class ProvisioningRefresherService(private val project: Project) {
                 } else {
                     failureCooldowns.remove(bundleId)
                     val issuedNew = profile?.uuid != fresh.uuid
-                    val missingDevices = DeviceEnumerator.connectedDeviceUdids()
+                    val missingDevices = devices
                         ?.filter { fresh.provisionedDevices.isNotEmpty() && it !in fresh.provisionedDevices }
                         .orEmpty()
                     log.info(
