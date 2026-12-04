@@ -2,7 +2,7 @@
 <idea-plugin>
     <id>com.iosprovisioningrefresher</id>
     <name>iOS Provisioning Refresher</name>
-    <vendor>Kevin</vendor>
+    <vendor>IcySnex</vendor>
     <description><![CDATA[
         <p>
             Keeps free Apple ID (Personal Team) provisioning profiles alive automatically,
