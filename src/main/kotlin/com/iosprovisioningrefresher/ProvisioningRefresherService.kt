@@ -65,20 +65,24 @@ class ProvisioningRefresherService(private val project: Project) {
      * @param preferredDeviceUdid the device selected in Rider's device selector, when known.
      *        Only this device is checked/registered then; unrelated paired devices (Apple
      *        Watch, Apple TV, other phones) are ignored and never consume device slots.
+     * @param deviceOsVersion the selected device's OS version (e.g. `15.8.8`), used to pick
+     *        a toolchain that can still talk to legacy (pre-iOS 17) devices.
      */
     fun ensureFreshProfiles(
         progress: (String) -> Unit = {},
         preferredDeviceUdid: String? = null,
+        deviceOsVersion: String? = null,
     ): List<RefreshResult> {
         val baseDir = project.basePath?.let { Path.of(it) } ?: return emptyList()
         val overrides = RefresherOverrides.load(baseDir)
-        return targets(baseDir, overrides).map { ensureFresh(it, overrides, preferredDeviceUdid, progress) }
+        return targets(baseDir, overrides).map { ensureFresh(it, overrides, preferredDeviceUdid, deviceOsVersion, progress) }
     }
 
     private fun ensureFresh(
         target: IosAppTarget,
         overrides: RefresherOverrides,
         preferredDeviceUdid: String?,
+        deviceOsVersion: String?,
         progress: (String) -> Unit,
     ): RefreshResult {
         val bundleId = target.bundleId
@@ -134,14 +138,44 @@ class ProvisioningRefresherService(private val project: Project) {
                 devices.orEmpty(), profile?.provisionedDevices
             )
 
-            val result = SkeletonProject.build(
+            // Xcode 27's device stack supports iOS 17+ only. Legacy devices (iOS 15/16)
+            // need an older side-by-side Xcode for registration; if the default toolchain
+            // fails anyway, retry with the legacy one.
+            val legacyDeveloperDir = LegacyXcode.developerDir()
+            val deviceMajor = deviceOsVersion?.substringBefore('.')?.toIntOrNull()
+            val prefersLegacy = deviceMajor != null && deviceMajor < 17
+            var developerDir = if (prefersLegacy) legacyDeveloperDir else null
+            if (prefersLegacy && legacyDeveloperDir == null) {
+                log.info("Device runs iOS $deviceOsVersion but no legacy Xcode (<= 26) is installed")
+            }
+
+            var result = SkeletonProject.build(
                 skeletonDir = skeletonDir,
                 bundleId = bundleId,
                 developmentTeam = team,
                 xcodeProjectPath = overrides.xcodeProjectPath,
                 logFile = logFile,
                 destinationDeviceId = destinationDevice,
+                developerDir = developerDir,
             )
+
+            if (result.exitCode != 0 && legacyDeveloperDir != null && developerDir == null) {
+                log.info("xcodebuild failed with the default Xcode; retrying with legacy Xcode at $legacyDeveloperDir")
+                progress("Retrying with legacy Xcode\u2026")
+                developerDir = legacyDeveloperDir
+                result = SkeletonProject.build(
+                    skeletonDir = skeletonDir,
+                    bundleId = bundleId,
+                    developmentTeam = team,
+                    xcodeProjectPath = overrides.xcodeProjectPath,
+                    logFile = logFile,
+                    destinationDeviceId = destinationDevice,
+                    developerDir = developerDir,
+                )
+            }
+            if (developerDir != null) {
+                log.info("Skeleton build used legacy Xcode: ${developerDir.parent.parent.fileName}")
+            }
 
             if (result.exitCode != 0) {
                 stashed?.let { store.restore(it) }
@@ -165,7 +199,7 @@ class ProvisioningRefresherService(private val project: Project) {
                     failureCooldowns.remove(bundleId)
                     val issuedNew = profile?.uuid != fresh.uuid
                     val missingDevices = devices
-                        ?.filter { fresh.provisionedDevices.isNotEmpty() && it !in fresh.provisionedDevices }
+                        ?.filter { fresh.hasDeviceList && !fresh.covers(it) }
                         .orEmpty()
                     log.info(
                         if (issuedNew) "Issued fresh profile for $bundleId: UUID ${fresh.uuid}, expires ${fresh.expirationDate}"

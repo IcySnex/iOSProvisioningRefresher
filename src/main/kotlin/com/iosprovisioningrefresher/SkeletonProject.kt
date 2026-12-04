@@ -4,6 +4,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
+import com.intellij.execution.configurations.GeneralCommandLine
+
 /**
  * Materializes the bundled skeleton Xcode project and runs it through `xcodebuild`
  * with automatic signing. Building the skeleton for the app's bundle identifier is
@@ -56,6 +58,7 @@ object SkeletonProject {
         xcodeProjectPath: Path?,
         logFile: Path,
         destinationDeviceId: String? = null,
+        developerDir: Path? = null,
         timeoutMs: Int = 5 * 60 * 1000,
     ): CmdResult {
         val projectFile = xcodeProjectPath ?: skeletonDir.resolve(PROJECT_FILE)
@@ -82,7 +85,11 @@ object SkeletonProject {
             "build",
         )
 
-        val result = Shell.run(args.first(), args.drop(1), workDir = skeletonDir, timeoutMs = timeoutMs)
+        val cmdLine = GeneralCommandLine(args.first()).withParameters(args.drop(1)).withCharset(Charsets.UTF_8)
+        cmdLine.withWorkDirectory(skeletonDir.toString())
+        developerDir?.let { cmdLine.withEnvironment(mapOf("DEVELOPER_DIR" to it.toString())) }
+
+        val result = Shell.run(cmdLine, timeoutMs = timeoutMs)
         try {
             Files.createDirectories(logFile.parent)
             Files.writeString(logFile, result.output)

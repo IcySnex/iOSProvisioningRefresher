@@ -107,7 +107,7 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
                 .executeOnPooledThread(
                     Callable {
                         ProvisioningRefresherService.getInstance(project)
-                            .ensureFreshProfiles(progress, selectedDevice?.udid)
+                            .ensureFreshProfiles(progress, selectedDevice?.udid, selectedDevice?.osVersion)
                     }
                 )
                 .get(7, TimeUnit.MINUTES)
@@ -157,7 +157,11 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
                         if (result.missingDevices.isNotEmpty()) {
                             append("<br/><b>Warning:</b> the profile does not cover connected device(s) ")
                             append(escape(result.missingDevices.joinToString(", ")))
-                            append(" - the app cannot be installed on them (device registration may have been refused).")
+                            append(" - the app cannot be installed on them.")
+                            if (result.missingDevices.any { it.length <= 25 }) {
+                                append(" This looks like an older iOS device: installing Xcode 26 " +
+                                    "alongside Xcode 27 lets the plugin register it automatically.")
+                            }
                         }
                     },
                     if (result.missingDevices.isEmpty()) NotificationType.INFORMATION else NotificationType.WARNING,

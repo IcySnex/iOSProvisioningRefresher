@@ -24,7 +24,10 @@ object Shell {
     ): CmdResult {
         val cmdLine = GeneralCommandLine(command).withParameters(args).withCharset(Charsets.UTF_8)
         workDir?.let { cmdLine.withWorkDirectory(it.toString()) }
+        return run(cmdLine, timeoutMs)
+    }
 
+    fun run(cmdLine: GeneralCommandLine, timeoutMs: Int = 60_000): CmdResult {
         val processOutput = CapturingProcessHandler(cmdLine).runProcess(timeoutMs)
         return CmdResult(
             exitCode = if (processOutput.isTimeout) -1 else processOutput.exitCode,

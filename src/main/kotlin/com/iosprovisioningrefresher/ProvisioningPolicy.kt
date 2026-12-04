@@ -36,9 +36,8 @@ object ProvisioningPolicy {
         if (Duration.between(now, profile.expirationDate) < threshold) return RefreshReason.EXPIRING_SOON
 
         // Distribution-style profiles carry no device list; only development profiles do.
-        if (connectedDeviceUdids != null && profile.provisionedDevices.isNotEmpty()) {
-            val known = profile.provisionedDevices.toHashSet()
-            if (connectedDeviceUdids.any { it !in known }) return RefreshReason.DEVICE_NOT_REGISTERED
+        if (connectedDeviceUdids != null && profile.hasDeviceList) {
+            if (connectedDeviceUdids.any { !profile.covers(it) }) return RefreshReason.DEVICE_NOT_REGISTERED
         }
         return null
     }
@@ -49,6 +48,7 @@ object ProvisioningPolicy {
      * connected device; otherwise none (generic destination, e.g. lifetime-only refresh).
      */
     fun destinationDevice(connected: List<String>, coveredDevices: Collection<String>?): String? =
-        connected.firstOrNull { coveredDevices == null || it !in coveredDevices }
-            ?: connected.firstOrNull()
+        connected.firstOrNull { udid ->
+            coveredDevices == null || coveredDevices.none { it.equals(udid, ignoreCase = true) }
+        } ?: connected.firstOrNull()
 }

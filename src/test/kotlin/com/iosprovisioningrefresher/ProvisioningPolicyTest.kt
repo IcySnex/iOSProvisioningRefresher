@@ -78,6 +78,13 @@ class ProvisioningPolicyTest {
     }
 
     @Test
+    fun `device coverage is matched case-insensitively`() {
+        // Legacy 40-hex UDIDs (iPhone SE 1st gen) are lowercase in profiles and device lists.
+        val p = profile(devices = listOf("141bd6af757c3c2ca459de0b86f70f46fdfb2209"))
+        assertNull(ProvisioningPolicy.needsRefresh(p, now, threshold, listOf("141BD6AF757C3C2CA459DE0B86F70F46FDFB2209")))
+    }
+
+    @Test
     fun `build destination prefers an uncovered connected device`() {
         val connected = listOf("00008120-AAAAAAAAAAAAAAAA", "00008110-000809492E79801E")
         val covered = listOf("00008120-AAAAAAAAAAAAAAAA")

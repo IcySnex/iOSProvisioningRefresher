@@ -28,6 +28,14 @@ data class MobileProvisionProfile(
     val bundleId: String
         get() = applicationIdentifier.substringAfter('.', applicationIdentifier)
 
+    /** Whether the profile carries any device list at all (development profiles do). */
+    val hasDeviceList: Boolean
+        get() = provisionedDevices.isNotEmpty()
+
+    /** Whether [deviceUdid] is covered by this profile (UDIDs are compared case-insensitively). */
+    fun covers(deviceUdid: String): Boolean =
+        provisionedDevices.any { it.equals(deviceUdid, ignoreCase = true) }
+
     fun isExpiredAt(now: Instant): Boolean = !expirationDate.isAfter(now)
 
     companion object {

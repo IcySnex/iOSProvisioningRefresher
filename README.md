@@ -96,6 +96,11 @@ xcodeProjectPath=/path/to/YourSkeleton.xcodeproj
 - **Refresh only when required:** profile missing, expired, expiring within 24 hours, or
   the selected device is not covered. Otherwise the fast path costs a few milliseconds of
   file reads and zero subprocesses.
+- **Legacy devices (iOS 15/16)**: Xcode 27's device stack supports iOS 17+ only, so the
+  plugin automatically uses a side-by-side Xcode ≤ 26 (auto-detected in `/Applications`)
+  to register older devices like an iPhone SE 1st gen. The .NET legacy installer can
+  deploy to them once the profile covers them. Override the choice with `developmentTeam`
+  / `xcodeProjectPath` if needed.
 - Free accounts allow **3 installed apps** and **10 App ID registrations per rolling
   7 days**. With this plugin you refresh roughly once a week per app - well within limits.
 - Xcode must be installed and signed in to your Apple ID at least once

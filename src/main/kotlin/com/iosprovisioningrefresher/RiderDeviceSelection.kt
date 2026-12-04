@@ -11,6 +11,8 @@ import com.jetbrains.rider.run.multiPlatform.ios.devices.IOSSimulatorKind
 data class SelectedIOSDevice(
     val udid: String?,
     val isSimulator: Boolean,
+    /** OS version string, e.g. `15.8.8` or `27.0.1`. */
+    val osVersion: String? = null,
 )
 
 /**
@@ -23,8 +25,18 @@ object RiderDeviceSelection {
     fun detect(project: Project): SelectedIOSDevice? = try {
         val device = ActiveDeviceManager.getInstance(project).getDevice<Device>()
         when (val kind = (device as? IOSDevice)?.kind) {
-            is IOSConnectedDeviceKind -> SelectedIOSDevice(device.udid.takeIf { it.isNotBlank() }, isSimulator = false)
-            is IOSSimulatorKind -> SelectedIOSDevice(device.udid.takeIf { it.isNotBlank() }, isSimulator = true)
+            is IOSConnectedDeviceKind -> SelectedIOSDevice(
+                udid = device.udid.takeIf { it.isNotBlank() },
+                isSimulator = false,
+                osVersion = device.runtime.version,
+            )
+
+            is IOSSimulatorKind -> SelectedIOSDevice(
+                udid = device.udid.takeIf { it.isNotBlank() },
+                isSimulator = true,
+                osVersion = device.runtime.version,
+            )
+
             else -> null
         }
     } catch (_: Throwable) {
