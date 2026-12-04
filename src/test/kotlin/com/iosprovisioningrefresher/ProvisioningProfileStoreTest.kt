@@ -86,4 +86,22 @@ class ProvisioningProfileStoreTest {
 
         assertEquals(listOf("uuid-mine"), store.profilesFor("com.tintelo.app").map { it.uuid })
     }
+
+    @Test
+    fun `moveAside takes a profile out of the store and restore puts it back`() {
+        val dir = temp.newFolder("profiles").toPath()
+        Files.write(dir.resolve("mine.mobileprovision"), profileBytes("uuid-mine", "2026-12-11T09:00:00Z"))
+        val store = ProvisioningProfileStore(listOf(dir))
+
+        val profile = store.bestProfileFor("com.tintelo.app", now)!!
+        val stashed = store.moveAside(profile)
+
+        assertTrue(Files.exists(stashed))
+        assertTrue(store.allProfiles().isEmpty()) // stashed profiles are invisible to the store
+
+        store.restore(stashed)
+
+        assertTrue(Files.exists(dir.resolve("mine.mobileprovision")))
+        assertEquals(listOf("uuid-mine"), store.allProfiles().map { it.uuid })
+    }
 }

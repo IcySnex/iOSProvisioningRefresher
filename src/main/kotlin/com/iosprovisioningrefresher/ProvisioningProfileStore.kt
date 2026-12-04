@@ -57,6 +57,27 @@ class ProvisioningProfileStore(private val directories: List<Path> = defaultDire
         return moved
     }
 
+    /**
+     * Moves a profile out of the store (into a `stash/` subfolder) so xcodebuild is forced
+     * to issue a new one instead of reusing a still-valid profile. Use [restore] to put it
+     * back when the refresh fails.
+     */
+    fun moveAside(profile: MobileProvisionProfile): Path {
+        val target = profile.file.parent.resolve("stash").resolve(profile.file.fileName)
+        Files.createDirectories(target.parent)
+        Files.move(profile.file, target, StandardCopyOption.REPLACE_EXISTING)
+        return target
+    }
+
+    /** Puts a profile stashed via [moveAside] back into the store. */
+    fun restore(stashed: Path) {
+        try {
+            Files.move(stashed, stashed.parent.parent.resolve(stashed.fileName), StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: Exception) {
+            // Best effort; the refresh failure is reported regardless.
+        }
+    }
+
     companion object {
         fun defaultDirectories(): List<Path> {
             val home = Path.of(System.getProperty("user.home"), "Library")

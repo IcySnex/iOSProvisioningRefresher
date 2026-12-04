@@ -21,6 +21,8 @@ sealed interface RefreshResult {
         val profile: MobileProvisionProfile,
         /** False when xcodebuild reused the existing profile instead of issuing a new one. */
         val issuedNew: Boolean,
+        /** Connected devices the new profile still does not cover (rare; device limits etc.). */
+        val missingDevices: List<String> = emptyList(),
     ) : RefreshResult
 
     /**
@@ -97,13 +99,18 @@ class ProvisioningRefresherService(private val project: Project) {
         log.info("Refreshing provisioning profile for $bundleId (reason: $refreshReason)")
         progress("Refreshing iOS provisioning profile for $bundleId\u2026")
 
+        // When a stale-but-valid profile exists, take it out of the way first: Xcode would
+        // otherwise reuse it and never register missing devices or extend the lifetime.
+        // It is restored below if the refresh fails, so a working profile is never lost.
+        val stashed = profile?.let { store.moveAside(it) }
+
         return try {
             val supportDir = supportDir()
             val skeletonDir = SkeletonProject.ensure(supportDir)
             val logFile = supportDir.resolve("logs")
                 .resolve("xcodebuild-$bundleId-${LOG_TIMESTAMP.format(now)}.log")
             val team = overrides.developmentTeam
-                ?: store.profilesFor(bundleId).firstOrNull()?.teamIdentifier
+                ?: profile?.teamIdentifier
                 ?: SigningTeamFinder.developmentTeamId()
 
             val result = SkeletonProject.build(
@@ -115,6 +122,7 @@ class ProvisioningRefresherService(private val project: Project) {
             )
 
             if (result.exitCode != 0) {
+                stashed?.let { store.restore(it) }
                 failureCooldowns[bundleId] = System.currentTimeMillis()
                 val tail = result.output.lines().takeLast(12).joinToString("\n")
                 RefreshResult.Failed(
@@ -125,6 +133,7 @@ class ProvisioningRefresherService(private val project: Project) {
                 store.moveExpiredAside(bundleId)
                 val fresh = store.bestProfileFor(bundleId)
                 if (fresh == null) {
+                    stashed?.let { store.restore(it) }
                     failureCooldowns[bundleId] = System.currentTimeMillis()
                     RefreshResult.Failed(
                         bundleId, refreshReason, "xcodebuild succeeded but no valid profile was found.",
@@ -133,16 +142,21 @@ class ProvisioningRefresherService(private val project: Project) {
                 } else {
                     failureCooldowns.remove(bundleId)
                     val issuedNew = profile?.uuid != fresh.uuid
+                    val missingDevices = DeviceEnumerator.connectedDeviceUdids()
+                        ?.filter { fresh.provisionedDevices.isNotEmpty() && it !in fresh.provisionedDevices }
+                        .orEmpty()
                     log.info(
                         if (issuedNew) "Issued fresh profile for $bundleId: UUID ${fresh.uuid}, expires ${fresh.expirationDate}"
                         else "Reused existing profile for $bundleId: UUID ${fresh.uuid}, expires ${fresh.expirationDate}"
                     )
-                    RefreshResult.Refreshed(bundleId, fresh, issuedNew)
+                    RefreshResult.Refreshed(bundleId, fresh, issuedNew, missingDevices)
                 }
             }
         } catch (e: ProcessCanceledException) {
+            stashed?.let { store.restore(it) }
             throw e
         } catch (t: Throwable) {
+            stashed?.let { store.restore(it) }
             failureCooldowns[bundleId] = System.currentTimeMillis()
             log.warn("Provisioning refresh failed for $bundleId", t)
             RefreshResult.Failed(

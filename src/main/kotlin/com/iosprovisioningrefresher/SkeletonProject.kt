@@ -70,6 +70,9 @@ object SkeletonProject {
         args += listOf(
             "-allowProvisioningUpdates",
             "-allowProvisioningDeviceRegistration",
+            // 'clean' so the signing step always re-executes; an incremental no-op build
+            // would never revisit provisioning.
+            "clean",
             "build",
         )
 

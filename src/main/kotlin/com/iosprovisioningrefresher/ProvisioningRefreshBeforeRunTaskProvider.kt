@@ -106,14 +106,21 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
                 is RefreshResult.Refreshed -> notify(
                     project,
                     if (result.issuedNew) "iOS provisioning profile refreshed" else "iOS provisioning profile verified",
-                    if (result.issuedNew) {
-                        "Issued a fresh development profile for <code>${result.bundleId}</code> " +
-                            "(expires ${format(result.profile.expirationDate)})."
-                    } else {
-                        "The existing development profile for <code>${result.bundleId}</code> is still valid " +
-                            "(expires ${format(result.profile.expirationDate)})."
+                    buildString {
+                        if (result.issuedNew) {
+                            append("Issued a fresh development profile for <code>${result.bundleId}</code> ")
+                            append("(expires ${format(result.profile.expirationDate)}).")
+                        } else {
+                            append("The existing development profile for <code>${result.bundleId}</code> is still valid ")
+                            append("(expires ${format(result.profile.expirationDate)}).")
+                        }
+                        if (result.missingDevices.isNotEmpty()) {
+                            append("<br/><b>Warning:</b> the profile does not cover connected device(s) ")
+                            append(escape(result.missingDevices.joinToString(", ")))
+                            append(" - the app cannot be installed on them (device registration may have been refused).")
+                        }
                     },
-                    NotificationType.INFORMATION,
+                    if (result.missingDevices.isEmpty()) NotificationType.INFORMATION else NotificationType.WARNING,
                     logFile = null,
                 )
 
