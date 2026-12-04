@@ -99,6 +99,7 @@ class ProvisioningRefresherService(private val project: Project) {
                 .resolve("xcodebuild-$bundleId-${LOG_TIMESTAMP.format(now)}.log")
             val team = overrides.developmentTeam
                 ?: store.profilesFor(bundleId).firstOrNull()?.teamIdentifier
+                ?: SigningTeamFinder.developmentTeamId()
 
             val result = SkeletonProject.build(
                 skeletonDir = skeletonDir,
@@ -161,7 +162,8 @@ class ProvisioningRefresherService(private val project: Project) {
         const val FAILURE_COOLDOWN_MS = 5 * 60 * 1000L
         const val TARGETS_CACHE_MS = 60 * 1000L
 
-        private val LOG_TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+        private val LOG_TIMESTAMP: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneId.systemDefault())
         private val log = logger<ProvisioningRefresherService>()
 
         fun getInstance(project: Project): ProvisioningRefresherService = project.service()
