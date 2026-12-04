@@ -76,4 +76,25 @@ class ProvisioningPolicyTest {
         val p = profile(devices = emptyList())
         assertNull(ProvisioningPolicy.needsRefresh(p, now, threshold, listOf("00008120-FFFFFFFFFFFFFFFF")))
     }
+
+    @Test
+    fun `build destination prefers an uncovered connected device`() {
+        val connected = listOf("00008120-AAAAAAAAAAAAAAAA", "00008110-000809492E79801E")
+        val covered = listOf("00008120-AAAAAAAAAAAAAAAA")
+
+        assertEquals("00008110-000809492E79801E", ProvisioningPolicy.destinationDevice(connected, covered))
+    }
+
+    @Test
+    fun `build destination falls back to any connected device`() {
+        val connected = listOf("00008120-AAAAAAAAAAAAAAAA")
+
+        assertEquals("00008120-AAAAAAAAAAAAAAAA", ProvisioningPolicy.destinationDevice(connected, listOf("00008120-AAAAAAAAAAAAAAAA")))
+        assertEquals("00008120-AAAAAAAAAAAAAAAA", ProvisioningPolicy.destinationDevice(connected, null))
+    }
+
+    @Test
+    fun `build destination is null without connected devices`() {
+        assertNull(ProvisioningPolicy.destinationDevice(emptyList(), emptyList()))
+    }
 }

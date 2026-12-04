@@ -44,6 +44,10 @@ object SkeletonProject {
     /**
      * Runs `xcodebuild` on the skeleton with automatic signing for [bundleId].
      * The caller is responsible for having materialized the project via [ensure].
+     *
+     * [destinationDeviceId] is the UDID of a physical device to build for. Xcode only
+     * registers devices that appear as a concrete build destination - with
+     * `generic/platform=iOS` the issued profile never gains new devices.
      */
     fun build(
         skeletonDir: Path,
@@ -51,15 +55,17 @@ object SkeletonProject {
         developmentTeam: String?,
         xcodeProjectPath: Path?,
         logFile: Path,
+        destinationDeviceId: String? = null,
         timeoutMs: Int = 5 * 60 * 1000,
     ): CmdResult {
         val projectFile = xcodeProjectPath ?: skeletonDir.resolve(PROJECT_FILE)
+        val destination = destinationDeviceId?.let { "id=$it" } ?: "generic/platform=iOS"
         val args = mutableListOf(
             "xcodebuild",
             "-project", projectFile.toString(),
             "-scheme", "SkeletonApp",
             "-configuration", "Release",
-            "-destination", "generic/platform=iOS",
+            "-destination", destination,
             "-derivedDataPath", skeletonDir.resolve("DerivedData").toString(),
             "CODE_SIGN_STYLE=Automatic",
             "PRODUCT_BUNDLE_IDENTIFIER=$bundleId",

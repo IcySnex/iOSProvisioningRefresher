@@ -42,4 +42,13 @@ object ProvisioningPolicy {
         }
         return null
     }
+
+    /**
+     * Pure decision helper: which device should the skeleton build target so it gets
+     * registered? Prefer a connected device the profile does not cover yet; otherwise any
+     * connected device; otherwise none (generic destination, e.g. lifetime-only refresh).
+     */
+    fun destinationDevice(connected: List<String>, coveredDevices: Collection<String>?): String? =
+        connected.firstOrNull { coveredDevices == null || it !in coveredDevices }
+            ?: connected.firstOrNull()
 }

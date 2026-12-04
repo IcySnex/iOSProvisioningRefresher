@@ -113,12 +113,19 @@ class ProvisioningRefresherService(private val project: Project) {
                 ?: profile?.teamIdentifier
                 ?: SigningTeamFinder.developmentTeamId()
 
+            // Xcode registers devices only when they are a concrete build destination.
+            val connected = DeviceEnumerator.connectedDeviceUdids().orEmpty()
+            val destinationDevice = ProvisioningPolicy.destinationDevice(
+                connected, profile?.provisionedDevices
+            )
+
             val result = SkeletonProject.build(
                 skeletonDir = skeletonDir,
                 bundleId = bundleId,
                 developmentTeam = team,
                 xcodeProjectPath = overrides.xcodeProjectPath,
                 logFile = logFile,
+                destinationDeviceId = destinationDevice,
             )
 
             if (result.exitCode != 0) {
