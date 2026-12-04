@@ -32,8 +32,32 @@ object DeviceEnumerator {
 
     private fun query(): List<String>? = try {
         val cmd = Shell.run("xcrun", listOf("devicectl", "list", "devices"), timeoutMs = 10_000)
-        if (cmd.exitCode != 0) null else UDID_RE.findAll(cmd.output).map { it.value.uppercase() }.distinct().toList()
+        if (cmd.exitCode != 0) {
+            null
+        } else {
+            cmd.stdout.lines()
+                .filter { isDeployableDeviceLine(it) }
+                .mapNotNull { line -> udidIn(line)?.uppercase() }
+                .distinct()
+        }
     } catch (_: Exception) {
         null
     }
+
+    /**
+     * A device is only worth checking when it can actually be deployed to right now:
+     * a physical iPhone/iPad/iPod that is currently reachable. Simulators, Apple Watch,
+     * Apple TV and disconnected/unavailable devices are ignored - they can never appear
+     * in an iOS app's provisioning profile and would trigger pointless re-signing.
+     */
+    internal fun isDeployableDeviceLine(line: String): Boolean {
+        if (!UDID_RE.containsMatchIn(line)) return false
+        return NOT_DEPLOYABLE_RE.containsMatchIn(line).not()
+    }
+
+    /** The hardware UDID (8-16 hex pairs or legacy 40-hex) found in a devicectl line, if any. */
+    internal fun udidIn(line: String): String? = UDID_RE.find(line)?.value
+
+    private val NOT_DEPLOYABLE_RE =
+        Regex("(?i)simulated|unavailable|shutdown|watch|appletv|apple tv")
 }

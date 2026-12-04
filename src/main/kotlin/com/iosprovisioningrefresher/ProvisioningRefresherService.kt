@@ -16,7 +16,12 @@ sealed interface RefreshResult {
     data class Ok(override val bundleId: String, val profile: MobileProvisionProfile) : RefreshResult
 
     /** A fresh profile was issued via the skeleton Xcode project. */
-    data class Refreshed(override val bundleId: String, val profile: MobileProvisionProfile) : RefreshResult
+    data class Refreshed(
+        override val bundleId: String,
+        val profile: MobileProvisionProfile,
+        /** False when xcodebuild reused the existing profile instead of issuing a new one. */
+        val issuedNew: Boolean,
+    ) : RefreshResult
 
     /**
      * The profile could not be refreshed. [stillValidUntil] is set when a usable profile
@@ -127,8 +132,12 @@ class ProvisioningRefresherService(private val project: Project) {
                     )
                 } else {
                     failureCooldowns.remove(bundleId)
-                    log.info("Issued fresh profile for $bundleId: UUID ${fresh.uuid}, expires ${fresh.expirationDate}")
-                    RefreshResult.Refreshed(bundleId, fresh)
+                    val issuedNew = profile?.uuid != fresh.uuid
+                    log.info(
+                        if (issuedNew) "Issued fresh profile for $bundleId: UUID ${fresh.uuid}, expires ${fresh.expirationDate}"
+                        else "Reused existing profile for $bundleId: UUID ${fresh.uuid}, expires ${fresh.expirationDate}"
+                    )
+                    RefreshResult.Refreshed(bundleId, fresh, issuedNew)
                 }
             }
         } catch (e: ProcessCanceledException) {

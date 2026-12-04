@@ -105,9 +105,14 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
 
                 is RefreshResult.Refreshed -> notify(
                     project,
-                    "iOS provisioning profile refreshed",
-                    "Issued a fresh development profile for <code>${result.bundleId}</code> " +
-                        "(expires ${format(result.profile.expirationDate)}).",
+                    if (result.issuedNew) "iOS provisioning profile refreshed" else "iOS provisioning profile verified",
+                    if (result.issuedNew) {
+                        "Issued a fresh development profile for <code>${result.bundleId}</code> " +
+                            "(expires ${format(result.profile.expirationDate)})."
+                    } else {
+                        "The existing development profile for <code>${result.bundleId}</code> is still valid " +
+                            "(expires ${format(result.profile.expirationDate)})."
+                    },
                     NotificationType.INFORMATION,
                     logFile = null,
                 )
