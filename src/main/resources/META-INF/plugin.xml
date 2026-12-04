@@ -25,6 +25,8 @@
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
+    <!-- Rider APIs (run configurations, device selection). -->
+    <depends>com.intellij.modules.rider</depends>
 
     <extensions defaultExtensionNs="com.intellij">
         <stepsBeforeRunProvider implementation="com.iosprovisioningrefresher.ProvisioningRefreshBeforeRunTaskProvider"/>

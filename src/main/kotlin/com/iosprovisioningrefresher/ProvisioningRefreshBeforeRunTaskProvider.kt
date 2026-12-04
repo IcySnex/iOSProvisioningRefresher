@@ -49,9 +49,13 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
         if (!SystemInfo.isMac) return null
         val project = runConfiguration.project
         if (project.isDisposed) return null
-        return if (ProvisioningRefresherService.getInstance(project).hasIosTarget()) {
-            ProvisioningRefreshBeforeRunTask()
-        } else {
+        return try {
+            if (ProvisioningRefresherService.getInstance(project).hasIosTarget()) {
+                ProvisioningRefreshBeforeRunTask()
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
             null
         }
     }
@@ -63,19 +67,35 @@ class ProvisioningRefreshBeforeRunTaskProvider : BeforeRunTaskProvider<Provision
         configuration: RunConfiguration,
         environment: ExecutionEnvironment,
         task: ProvisioningRefreshBeforeRunTask,
-    ): Boolean {
-        val project = configuration.project
+    ): Boolean = try {
+        runCheck(project = configuration.project, configuration = configuration)
+    } catch (e: ProcessCanceledException) {
+        throw e
+    } catch (t: Throwable) {
+        // The plugin must never break a launch; fall through to the normal flow.
+        log.error("iOS provisioning check crashed; continuing launch", t)
+        true
+    }
+
+    private fun runCheck(project: Project, configuration: RunConfiguration): Boolean {
         if (!SystemInfo.isMac || project.isDisposed) return true
 
         // Mac Catalyst / macOS runs share the iOS run configuration type but need no
-        // iOS development profile.
-        val iosConfiguration = configuration as? IOSConfiguration
-        if (iosConfiguration != null && iosConfiguration.parameters.applePlatformType != ApplePlatformType.IOS) {
-            return true
+        // iOS development profile. Guarded: Rider-internal classes must never break a run.
+        val isNonIosApplePlatform = try {
+            val params = (configuration as? IOSConfiguration)?.parameters
+            params != null && params.applePlatformType != ApplePlatformType.IOS
+        } catch (_: Throwable) {
+            false
         }
+        if (isNonIosApplePlatform) return true
 
         // Nothing to do when Rider's device selector points at a simulator.
-        val selectedDevice = RiderDeviceSelection.detect(project)
+        val selectedDevice = try {
+            RiderDeviceSelection.detect(project)
+        } catch (_: Throwable) {
+            null
+        }
         if (selectedDevice?.isSimulator == true) return true
 
         val progress: (String) -> Unit = { text ->
